@@ -149,3 +149,64 @@ func TestCreateZipRoundTrip(t *testing.T) {
 		t.Fatalf("zip entries = %v", names)
 	}
 }
+
+func TestCollectFilesIncludeShipsGitignoredBuildOutput(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		".gitignore":          "vendor/\ndist/\n",
+		"index.php":           "<?php",
+		"vendor/autoload.php": "<?php",
+		"vendor/.env":         "SECRET=1",
+		"dist/app.js":         "x",
+		"dist/app.js.map":     "x",
+	})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-qm", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("git unavailable: %v %s", err, out)
+		}
+	}
+
+	plain, err := CollectFiles(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(plain.Files, "vendor/autoload.php") {
+		t.Fatal("gitignored build output must not ship without --include")
+	}
+
+	list, err := CollectFiles(dir, Options{Include: []string{"vendor", "dist/app.js", "vendor/"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"vendor/autoload.php", "dist/app.js"} {
+		if !slices.Contains(list.Files, want) {
+			t.Fatalf("%s missing from %v", want, list.Files)
+		}
+	}
+	if slices.Contains(list.Files, "vendor/.env") {
+		t.Fatal("--include must never upload .env files")
+	}
+	if slices.Contains(list.Files, "dist/app.js.map") {
+		t.Fatal("only the named file under dist was requested")
+	}
+	seen := map[string]bool{}
+	for _, f := range list.Files {
+		if seen[f] {
+			t.Fatalf("duplicate entry %s", f)
+		}
+		seen[f] = true
+	}
+}
+
+func TestCollectFilesIncludeRejectsEscapesAndMissingPaths(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.txt": "x"})
+
+	for _, bad := range []string{"../etc", "..", ".", "nope", filepath.Join(dir, "a.txt")} {
+		if _, err := CollectFiles(dir, Options{Include: []string{bad}}); err == nil {
+			t.Fatalf("--include %q should fail", bad)
+		}
+	}
+}

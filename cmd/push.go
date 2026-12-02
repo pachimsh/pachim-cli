@@ -28,6 +28,7 @@ var pushForceFlag bool
 var pushListFilesFlag bool
 var pushTimeoutFlag time.Duration
 var pushNoWaitFlag bool
+var pushIncludeFlag []string
 
 // largePackageBytes triggers a warning: usually build output or dependencies slipped in.
 const largePackageBytes = 100 * 1024 * 1024
@@ -65,6 +66,7 @@ func init() {
 	pushCmd.Flags().BoolVar(&pushForceFlag, "force", false, "Deploy even with production branch + uncommitted changes")
 	pushCmd.Flags().DurationVar(&pushTimeoutFlag, "timeout", 30*time.Minute, "How long to wait for the deployment to finish")
 	pushCmd.Flags().BoolVar(&pushNoWaitFlag, "no-wait", false, "Start the deployment and exit without waiting for it")
+	pushCmd.Flags().StringArrayVar(&pushIncludeFlag, "include", nil, "Also upload this file or directory even if .gitignore hides it (repeatable), e.g. a CI build output")
 }
 
 func runPush(cmd *cobra.Command, args []string) error {
@@ -117,7 +119,7 @@ func runPush(cmd *cobra.Command, args []string) error {
 
 	deployOpts := resolveDeployUploadOptions(ctx.cwd, target, siteInfo)
 
-	files, err := archive.CollectFiles(ctx.cwd, archive.Options{IncludeGitDir: siteInfo.GitMerge || gitMergeEnabledNow})
+	files, err := archive.CollectFiles(ctx.cwd, archive.Options{IncludeGitDir: siteInfo.GitMerge || gitMergeEnabledNow, Include: pushIncludeFlag})
 	if err != nil {
 		return failf(ExitError, "Failed to list project files: %s", err)
 	}
@@ -200,7 +202,7 @@ func dryRunFiles(cwd string, plan *deployPlan, gitMerge bool) error {
 		return nil
 	}
 
-	files, err := archive.CollectFiles(cwd, archive.Options{IncludeGitDir: gitMerge})
+	files, err := archive.CollectFiles(cwd, archive.Options{IncludeGitDir: gitMerge, Include: pushIncludeFlag})
 	if err != nil {
 		return failf(ExitError, "Failed to list project files: %s", err)
 	}

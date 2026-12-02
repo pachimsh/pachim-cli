@@ -19,6 +19,11 @@ type Options struct {
 	// IncludeGitDir ships the .git directory. Git-merge uploads need it; full-replace
 	// uploads do not (a project can still force it with "!.git/" in .pachimignore).
 	IncludeGitDir bool
+
+	// Include lists files or directories (relative to the project root) to ship even
+	// though .gitignore hides them, e.g. a CI build output such as vendor/ or dist/.
+	// Built-in rules (.env*, .git) and .pachimignore still apply to what they add.
+	Include []string
 }
 
 // FileList is the set of files that will be packaged.
@@ -76,6 +81,12 @@ func CollectFiles(projectDir string, opts Options) (*FileList, error) {
 		list.Files = files
 	}
 
+	extra, err := collectIncludes(projectDir, opts.Include, m)
+	if err != nil {
+		return nil, err
+	}
+	list.Files = append(list.Files, extra...)
+
 	// Drop entries that vanished from disk (deleted but still in the git index).
 	kept := list.Files[:0]
 	for _, rel := range list.Files {
@@ -89,9 +100,77 @@ func CollectFiles(projectDir string, opts Options) (*FileList, error) {
 	list.Files = kept
 
 	sort.Strings(list.Files)
+	list.Files = dedupSorted(list.Files)
 	sort.Strings(list.Excluded)
 
 	return list, nil
+}
+
+func dedupSorted(in []string) []string {
+	out := in[:0]
+	for i, s := range in {
+		if i == 0 || s != in[i-1] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// collectIncludes expands --include paths. A missing path is an error: in CI that
+// almost always means the build step did not run, and shipping without it is worse.
+func collectIncludes(projectDir string, includes []string, m *Matcher) ([]string, error) {
+	absRoot, err := filepath.Abs(projectDir)
+	if err != nil {
+		return nil, err
+	}
+
+	var files []string
+	for _, raw := range includes {
+		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
+		if clean == "." || clean == "" || filepath.IsAbs(raw) || clean == ".." || strings.HasPrefix(clean, "../") {
+			return nil, fmt.Errorf("--include %q must be a path inside the project", raw)
+		}
+
+		full := filepath.Join(absRoot, filepath.FromSlash(clean))
+		info, err := os.Lstat(full)
+		if err != nil {
+			return nil, fmt.Errorf("--include %q: %w", raw, err)
+		}
+
+		if !info.IsDir() {
+			if !m.Ignored(clean, false) {
+				files = append(files, clean)
+			}
+			continue
+		}
+
+		err = filepath.WalkDir(full, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(absRoot, p)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if d.IsDir() {
+				if m.Ignored(rel, true) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !d.Type().IsRegular() || m.Ignored(rel, false) {
+				return nil
+			}
+			files = append(files, rel)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return files, nil
 }
 
 // gitListFiles returns tracked + untracked-but-not-ignored files. -z keeps

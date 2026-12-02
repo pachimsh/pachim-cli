@@ -242,6 +242,7 @@ Priority order:
 | `-y`, `--yes`     | Skip deploy confirmation (for CI); still respects production safety unless `--force` |
 | `--dry-run`       | Print the deploy plan and exit                                                       |
 | `--list-files`    | With `--dry-run`: list every file that would be uploaded, and what was excluded      |
+| `--include <path>`| Also upload a file or directory that `.gitignore` hides (repeatable), e.g. CI build output; `.env*` is still never uploaded |
 | `--force`         | Allow deploy with production branch + uncommitted local changes                      |
 | `--timeout <dur>` | How long to wait for the deployment (default `30m`); exit code `5` when exceeded      |
 | `--no-wait`       | Start the deployment and exit without waiting                                        |
@@ -278,6 +279,22 @@ Deploying a production branch (`main`, `master`, `production`, `prod`) with **un
 
 The job fails when the deployment fails (exit code `4`), the key is rejected (`3`), or it times out (`5`).
 Ensure `.pachim.json` with branch mappings is available in the job (run `pachim link sync` once in a terminal and commit or provide the file).
+
+**Key permissions:** `sites:read`, `deployments:read` and `deployments:write`. A missing one fails with exit code `3` and names the ability.
+
+**Building in CI.** Only files git tracks (plus untracked, non-ignored ones) are uploaded, so output of `composer install` or `npm run build` is skipped when `.gitignore` lists it. Name it explicitly:
+
+```yaml
+- run: composer install --no-dev --optimize-autoloader && npm ci && npm run build
+- name: Deploy
+  env:
+    PACHIM_TOKEN: ${{ secrets.PACHIM_TOKEN }}
+  run: pachim push --site production --include vendor --include public/build --yes
+```
+
+A missing `--include` path fails the push (exit code `1`) instead of deploying without it. If the server builds your site itself, you do not need `--include`.
+
+**Branch detection.** On a detached checkout the CLI reads the branch from `GITHUB_REF_NAME` (branch refs only), `CI_COMMIT_BRANCH`, `BITBUCKET_BRANCH` or `CIRCLE_BRANCH`. On tags and pull requests none is set: pass `--site <alias>` explicitly. With git merge enabled on the server, check out with full history (`fetch-depth: 0`).
 
 ---
 
