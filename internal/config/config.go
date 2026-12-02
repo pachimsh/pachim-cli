@@ -139,7 +139,14 @@ func ClearGlobalAPIURL() error {
 	return nil
 }
 
+// TokenEnvVar lets CI and servers authenticate without a saved profile.
+const TokenEnvVar = "PACHIM_TOKEN"
+
 func LoadCredentials(profile string) (*Credentials, error) {
+	if token := strings.TrimSpace(os.Getenv(TokenEnvVar)); token != "" {
+		return &Credentials{Token: token, Name: "API token (" + TokenEnvVar + ")"}, nil
+	}
+
 	path, err := ProfilePath(profile)
 	if err != nil {
 		return nil, err
