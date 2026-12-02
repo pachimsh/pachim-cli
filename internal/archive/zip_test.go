@@ -210,3 +210,27 @@ func TestCollectFilesIncludeRejectsEscapesAndMissingPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateZipNeverShipsWorldWritableFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"index.html": "x"})
+	// Simulate what Windows reports for every file.
+	if err := os.Chmod(filepath.Join(dir, "index.html"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(t.TempDir(), "p.zip")
+	if err := CreateZip(dir, out, []string{"index.html"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	if got := r.File[0].Mode().Perm(); got != 0o644 {
+		t.Fatalf("mode = %o, want 644", got)
+	}
+}

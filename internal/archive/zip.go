@@ -306,6 +306,14 @@ func addFile(w *zip.Writer, projectDir, rel string) error {
 	header.Name = rel
 	header.Method = zip.Deflate
 
+	// Windows reports 0666 for every file; unzip on the server would then make
+	// the files world-writable. Ship 0644 (0755 when the source is executable).
+	perm := fs.FileMode(0o644)
+	if info.Mode()&0o111 != 0 {
+		perm = 0o755
+	}
+	header.SetMode(perm)
+
 	entry, err := w.CreateHeader(header)
 	if err != nil {
 		return err
