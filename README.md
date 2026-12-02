@@ -184,6 +184,8 @@ pachim --profile work push
 Commands that change or execute something (`rollback`, `run`, `env pull`, `down`, `up`) never guess the
 site: with several sites in `.pachim.json` you must pass `--site <alias>`.
 
+`pachim run` runs in the site root (`--dir <sub>` for a sub-directory). The server only reports that a command *finished*, not its exit code, so `pachim run` exits 0 even when the command itself printed an error; check the output in scripts.
+
 #### One-time approval for sensitive actions
 
 `pachim run` and `pachim env pull` can read secrets or run code on a server, so a browser login must approve them

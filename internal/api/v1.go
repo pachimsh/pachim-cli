@@ -98,10 +98,28 @@ type SiteCommand struct {
 	Output string `json:"output"`
 }
 
-// RunSiteCommand starts a command in the site directory and returns its id.
-func (c *Client) RunSiteCommand(siteID, command string) (string, error) {
+// GetSiteDirectory returns the absolute directory of the site on the server (/home/<user>/<domain>).
+func (c *Client) GetSiteDirectory(siteID string) (string, error) {
+	resp, err := c.do("GET", fmt.Sprintf("/v1/sites/%s", url.PathEscape(siteID)), nil)
+	if err != nil {
+		return "", err
+	}
+
+	var site struct {
+		Domain  string `json:"domain"`
+		SysUser string `json:"sys_user"`
+	}
+	if err := json.Unmarshal(resp.Data, &site); err != nil || site.Domain == "" || site.SysUser == "" {
+		return "", fmt.Errorf("could not work out the site directory")
+	}
+
+	return "/home/" + site.SysUser + "/" + site.Domain, nil
+}
+
+// RunSiteCommand starts a command in dir (an absolute path inside the site directory) and returns its id.
+func (c *Client) RunSiteCommand(siteID, command, dir string) (string, error) {
 	resp, err := c.do("POST", fmt.Sprintf("/v1/sites/%s/commands", url.PathEscape(siteID)),
-		map[string]string{"command": command})
+		map[string]string{"command": command, "path": dir})
 	if err != nil {
 		return "", err
 	}

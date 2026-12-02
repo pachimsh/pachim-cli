@@ -62,14 +62,14 @@ func TestRollbackAlwaysAsksToReloadFPM(t *testing.T) {
 func TestRunSiteCommandReturnsTheCommandID(t *testing.T) {
 	c, got := newV1Server(t, 200, `{"data":{"result":"01ABC"}}`)
 
-	id, err := c.RunSiteCommand("s", "php artisan about")
+	id, err := c.RunSiteCommand("s", "php artisan about", "/home/u/example.com")
 	if err != nil || id != "01ABC" {
 		t.Fatalf("id=%q err=%v", id, err)
 	}
 
 	var sent map[string]string
 	_ = json.Unmarshal([]byte(got.Body), &sent)
-	if sent["command"] != "php artisan about" || got.Path != "/v1/sites/s/commands" {
+	if sent["command"] != "php artisan about" || sent["path"] != "/home/u/example.com" || got.Path != "/v1/sites/s/commands" {
 		t.Fatalf("unexpected request: %+v", got)
 	}
 }
@@ -155,5 +155,19 @@ func TestSessionsListAndRevoke(t *testing.T) {
 
 	if err := c.RevokeCLISession("1"); err != nil || got.Method != "DELETE" || got.Path != "/cli/sessions/1" {
 		t.Fatalf("revoke: %+v err=%v", got, err)
+	}
+}
+
+func TestGetSiteDirectoryBuildsHomePath(t *testing.T) {
+	c, got := newV1Server(t, 200, `{"data":{"domain":"clitest.sendak.ir","sys_user":"clitest"}}`)
+
+	dir, err := c.GetSiteDirectory("s")
+	if err != nil || dir != "/home/clitest/clitest.sendak.ir" || got.Path != "/v1/sites/s" {
+		t.Fatalf("dir=%q err=%v got=%+v", dir, err, got)
+	}
+
+	bad, _ := newV1Server(t, 200, `{"data":{"domain":"x"}}`)
+	if _, err := bad.GetSiteDirectory("s"); err == nil {
+		t.Fatal("missing sys_user must be an error")
 	}
 }

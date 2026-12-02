@@ -12,6 +12,7 @@ import (
 var (
 	runSiteFlag    string
 	runTimeoutFlag time.Duration
+	runDirFlag     string
 )
 
 var runCmd = &cobra.Command{
@@ -31,6 +32,7 @@ Pachim asks you to approve it once in the panel. Everything you run here is reco
 func init() {
 	runCmd.Flags().StringVar(&runSiteFlag, "site", "", "Target site alias (from .pachim.json)")
 	runCmd.Flags().DurationVar(&runTimeoutFlag, "timeout", 2*time.Minute, "How long to wait for the command to finish")
+	runCmd.Flags().StringVar(&runDirFlag, "dir", "", "Sub-directory of the site to run in (default: the site root)")
 	runCmd.Flags().SetInterspersed(false)
 }
 
@@ -42,10 +44,15 @@ func runRun(cmd *cobra.Command, args []string) error {
 
 	command := strings.Join(args, " ")
 
+	dir, err := siteCommandDir(target, runDirFlag)
+	if err != nil {
+		return err
+	}
+
 	var id string
 	err = withApproval(target.Client, "Running commands", func() error {
 		var runErr error
-		id, runErr = target.Client.RunSiteCommand(target.Site.ID, command)
+		id, runErr = target.Client.RunSiteCommand(target.Site.ID, command, dir)
 
 		return runErr
 	})
@@ -105,4 +112,25 @@ func finishRun(target *siteTarget, command string, c api.SiteCommand) error {
 	}
 
 	return nil
+}
+
+// siteCommandDir is where the command runs: the site directory, or a sub-directory of it.
+func siteCommandDir(target *siteTarget, sub string) (string, error) {
+	root, err := target.Client.GetSiteDirectory(target.Site.ID)
+	if err != nil {
+		return "", failAPI("Could not find the site directory", err)
+	}
+
+	sub = strings.Trim(strings.ReplaceAll(sub, "\\", "/"), "/")
+	if sub == "" {
+		return root, nil
+	}
+
+	for _, part := range strings.Split(sub, "/") {
+		if part == ".." || part == "." || part == "" {
+			return "", failf(ExitUsage, "--dir must be a plain sub-directory of the site (no .. or .).")
+		}
+	}
+
+	return root + "/" + sub, nil
 }
