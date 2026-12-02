@@ -42,6 +42,13 @@ go build -o pachim .
 
 ---
 
+### Signing in
+
+`pachim login` opens your browser; approve the confirmation code shown in the terminal. No password is typed in the CLI.
+
+- Headless / SSH: `pachim login --no-browser` prints the link instead.
+- CI and servers: create a workspace API key in the panel, then `pachim login --token <key>` or set `PACHIM_TOKEN` (nothing is written to disk). The key needs `sites:read` and `deployments:write`.
+
 ## Quick start
 
 ```bash
@@ -98,7 +105,7 @@ pachim push --dry-run
 
 | Command           | Description                                     |
 | ----------------- | ----------------------------------------------- |
-| `pachim login`    | Sign in (token stored in `~/.pachim/profiles/`) |
+| `pachim login`    | Sign in via your browser (token stored in `~/.pachim/profiles/`) |
 | `pachim logout`   | Remove stored credentials                       |
 | `pachim whoami`   | Show the logged-in user and active workspace      |
 | `pachim profiles` | List saved profiles                               |
