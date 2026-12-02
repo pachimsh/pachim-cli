@@ -13,6 +13,8 @@ type APIError struct {
 	StatusCode  int
 	Message     string
 	MessageCode string
+	// ErrorCode is the machine code some endpoints send in `error` (e.g. elevation_required).
+	ErrorCode string
 	Details     []string
 	Hints       []string
 }
@@ -62,6 +64,7 @@ func parseHTTPError(statusCode int, body []byte) error {
 	var resp struct {
 		Message     string          `json:"message"`
 		MessageCode string          `json:"message_code"`
+		ErrorCode   string          `json:"error"`
 		Status      int             `json:"status"`
 		Errors      json.RawMessage `json:"errors"`
 	}
@@ -96,11 +99,20 @@ func parseHTTPError(statusCode int, body []byte) error {
 		StatusCode:  statusCode,
 		Message:     message,
 		MessageCode: resp.MessageCode,
+		ErrorCode:   resp.ErrorCode,
 		Details:     details,
 	}
 	enrichAPIError(apiErr, resp.MessageCode)
 
 	return apiErr
+}
+
+// IsElevationRequired reports whether err means the session must first be approved
+// once in the panel (sensitive abilities such as reading .env or running commands).
+func IsElevationRequired(err error) bool {
+	apiErr, ok := AsAPIError(err)
+
+	return ok && apiErr.StatusCode == 403 && apiErr.ErrorCode == "elevation_required"
 }
 
 func enrichAPIError(apiErr *APIError, messageCode string) {

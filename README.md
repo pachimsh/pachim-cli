@@ -159,6 +159,7 @@ pachim --profile work push
 | `pachim push`        | Package, upload, and deploy to the resolved site |
 | `pachim status`      | Show the deploy plan without uploading           |
 | `pachim deployments` | List recent deployments for a site               |
+| `pachim rollback`    | Go back to an earlier deployment                 |
 
 ### Site management
 
@@ -166,6 +167,43 @@ pachim --profile work push
 | ------------------ | -------------------------------------------------- |
 | `pachim sites`     | List all sites on your Pachim account              |
 | `pachim git-merge` | View or toggle git-merge mode for the default site |
+
+### Day-to-day operations
+
+| Command                      | Description                                                         |
+| ---------------------------- | ------------------------------------------------------------------- |
+| `pachim logs`                | Tail the site's application log (`--type`, `-n`)                    |
+| `pachim rollback [id]`       | Re-deploy an earlier deployment (default: the one before the latest) |
+| `pachim down` / `pachim up`  | Show / hide the maintenance page                                    |
+| `pachim run <command>`       | Run one command in the site directory (needs approval, see below)  |
+| `pachim env pull`            | Download the server's `.env` to a private local file (needs approval) |
+| `pachim approve`             | Approve sensitive actions for this login, once                      |
+| `pachim sessions`            | List devices logged in with `pachim login`; `sessions revoke <id>`   |
+| `pachim setup agent`         | Register the Pachim MCP server in an AI coding agent                |
+
+Commands that change or execute something (`rollback`, `run`, `env pull`, `down`, `up`) never guess the
+site: with several sites in `.pachim.json` you must pass `--site <alias>`.
+
+#### One-time approval for sensitive actions
+
+`pachim run` and `pachim env pull` can read secrets or run code on a server, so a browser login must approve them
+**once** in the Pachim panel (`pachim approve`, or automatically the first time you use them). The approval belongs to
+that login: it stays while you use it (7 days without use, 30 days at most) and disappears when you run
+`pachim sessions revoke`. Workspace API keys (CI) skip this; they use the permissions chosen when the key was created.
+
+#### `pachim setup agent`
+
+```bash
+pachim setup agent --agent claude-code     # claude-code | cursor | codex | copilot | opencode | grok | pi | antigravity | devin | print
+pachim setup agent --agent cursor --scope project
+pachim setup agent --agent print           # just show the endpoint and a generic config
+```
+
+The MCP endpoint is `https://api.pachim.sh/mcp/pachim` and it authenticates with a **workspace API key**
+(workspace settings > API keys). The key is never written to a config file: the agent reads it from the environment
+variable `PACHIM_API_KEY` (`--env-var` to change). Existing config files are merged, never replaced, and an existing
+entry is only overwritten with `--force`. Use `--dry-run` to see the change first. Antigravity cannot expand variables,
+so its file gets a placeholder you replace by hand; Devin is only printed (its remote-server fields are not verified).
 
 ### Maintenance
 

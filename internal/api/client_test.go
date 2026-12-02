@@ -32,3 +32,19 @@ func TestApplyAuthHeadersOmitsEmptyWorkspace(t *testing.T) {
 		t.Fatalf("expected empty workspace header, got %q", got)
 	}
 }
+
+func TestIsElevationRequiredReadsTheErrorCode(t *testing.T) {
+	body := []byte(`{"message":"This action needs one-time approval in the panel.","error":"elevation_required","required_ability":"commands:write"}`)
+
+	if !IsElevationRequired(parseHTTPError(403, body)) {
+		t.Fatal("elevation_required on a 403 must be detected")
+	}
+
+	if IsElevationRequired(parseHTTPError(403, []byte(`{"message":"This API key does not have the required permission."}`))) {
+		t.Fatal("a plain 403 is not an approval request")
+	}
+
+	if IsElevationRequired(parseHTTPError(500, body)) {
+		t.Fatal("only a 403 counts")
+	}
+}

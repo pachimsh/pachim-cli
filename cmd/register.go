@@ -28,5 +28,14 @@ func registerCommands() {
 		deploymentsCmd,
 		sitesCmd,
 		gitMergeCmd,
+		logsCmd,
+		rollbackCmd,
+		runCmd,
+		envCmd,
+		approveCmd,
+		downCmd,
+		upCmd,
+		sessionsCmd,
+		setupCmd,
 	)
 }

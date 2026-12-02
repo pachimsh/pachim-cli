@@ -51,6 +51,12 @@ func failf(code int, format string, args ...any) error {
 
 // failAPI wraps an API/network error, choosing the exit code from the HTTP status.
 func failAPI(title string, err error) error {
+	// Already a finished CLI error (e.g. the approval flow); do not wrap it twice.
+	var ee *exitError
+	if errors.As(err, &ee) {
+		return err
+	}
+
 	return &exitError{Code: exitCodeFor(err), Msg: title, Err: err}
 }
 
