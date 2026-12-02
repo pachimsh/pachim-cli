@@ -181,12 +181,47 @@ pachim --profile work push
 | `--workspace <id\|slug>` | Override active workspace for this command                |
 | `--verbose`        | Show sync details, branch matching, and extra deploy info |
 | `--quiet`          | Minimal output (errors and final results only)            |
+| `--json`           | Machine-readable JSON on stdout; all other output goes to stderr. Supported by `push`, `status`, `deployments`, `sites`, `whoami`, `workspace list/current`, `link show`, `git-merge` |
+
+### Exit codes
+
+| Code  | Meaning                                                                 |
+| ----- | ----------------------------------------------------------------------- |
+| `0`   | Success (for `push`: the deployment finished)                           |
+| `1`   | Error, cancelled, or project not initialized                            |
+| `2`   | Bad flags/arguments, or a confirmation is needed and there is no terminal (pass `--yes` / `--force`) |
+| `3`   | Not logged in, token rejected, or no access (HTTP 401/403)              |
+| `4`   | The deployment ran and **failed** on the server                         |
+| `5`   | Timed out waiting (`--timeout`) or lost contact with Pachim             |
+| `130` | Interrupted with Ctrl+C (the deployment keeps running on the server)    |
+
+### Non-interactive mode
+
+Without a terminal on stdin (CI, pipes), or when `CI` / `PACHIM_NON_INTERACTIVE` is set, or with `--json`, the CLI never prompts:
+
+- anything that needs a confirmation fails with exit code `2` and says which flag to pass;
+- optional offers (enable git merge, `git push`, save branch mapping) are skipped;
+- `.pachim.json` is never rewritten to remove sites;
+- the automatic update check is skipped.
 
 ---
 
 ## `pachim push`
 
-Packages files from the working directory (respecting `.gitignore` via `git ls-files`), uploads a zip, and streams deployment logs until finished.
+Packages the project, uploads a zip, and streams deployment logs until finished.
+
+### What gets uploaded
+
+- **Git projects:** what `git ls-files --cached --others --exclude-standard` lists, so `.gitignore` applies. The `.git` directory is included only when the site uses **git merge** (the server needs it to merge); full-replace uploads leave it out.
+- **Other projects:** every file, filtered by any `.gitignore` files in the tree, plus `node_modules/`, `.DS_Store` and `Thumbs.db`.
+- **Always excluded:** `.env` and `.env.*` (except `.env.example`). The server keeps its own `.env`; uploading yours would overwrite it on full-replace deploys. If a `.env` is tracked in git, push tells you it was skipped.
+- **`.pachimignore`** (gitignore syntax, project root) is applied last. Add patterns to exclude more, or `!pattern` to re-include something the rules above dropped (for example `!.env` or `!.git/`).
+
+Check before uploading:
+
+```bash
+pachim push --dry-run --list-files
+```
 
 ### Target selection
 
@@ -206,7 +241,10 @@ Priority order:
 | `--save-branch`   | Save the deploy branch as the site default on Pachim                                 |
 | `-y`, `--yes`     | Skip deploy confirmation (for CI); still respects production safety unless `--force` |
 | `--dry-run`       | Print the deploy plan and exit                                                       |
+| `--list-files`    | With `--dry-run`: list every file that would be uploaded, and what was excluded      |
 | `--force`         | Allow deploy with production branch + uncommitted local changes                      |
+| `--timeout <dur>` | How long to wait for the deployment (default `30m`); exit code `5` when exceeded      |
+| `--no-wait`       | Start the deployment and exit without waiting                                        |
 
 ### Deploy plan
 
@@ -230,16 +268,16 @@ Deploying a production branch (`main`, `master`, `production`, `prod`) with **un
 
 ### CI example
 
-```bash
-pachim --profile production \
-  --workspace team-alpha \
-  push \
-  --site production \
-  --branch "$GITHUB_REF_NAME" \
-  --yes
+```yaml
+# GitHub Actions
+- name: Deploy
+  env:
+    PACHIM_TOKEN: ${{ secrets.PACHIM_TOKEN }}   # workspace API key: sites:read + deployments:write
+  run: pachim push --site production --branch "$GITHUB_REF_NAME" --yes --timeout 20m
 ```
 
-Ensure `.pachim.json` and branch mappings exist in the repo (or run `pachim link sync` in a setup step).
+The job fails when the deployment fails (exit code `4`), the key is rejected (`3`), or it times out (`5`).
+Ensure `.pachim.json` with branch mappings is available in the job (run `pachim link sync` once in a terminal and commit or provide the file).
 
 ---
 
@@ -297,7 +335,7 @@ Created by `pachim init`. Automatically added to `.gitignore` when inside a git 
 
 On each `pachim push`:
 
-- Sites deleted from Pachim are **removed** from `.pachim.json`
+- Sites deleted from Pachim are offered for **removal** from `.pachim.json` (in a terminal only). Sites in a workspace your token cannot see — for example when using a workspace API key — are never treated as deleted.
 - Missing `deploy_branch` values are **pulled from Pachim** when available
 
 If mappings are still incomplete:
@@ -326,6 +364,9 @@ The CLI pulls branches from Pachim first, then asks only for sites that still ne
 | `PACHIM_WORKSPACE_ID` | Active workspace id or slug for CLI requests               |
 | `PACHIM_WORKSPACE`    | Alias for workspace slug (used when `PACHIM_WORKSPACE_ID` is unset) |
 | `PACHIM_API_URL`      | Override API base URL (default: `https://api.pachim.sh`) |
+| `PACHIM_TOKEN`        | Workspace API key to use instead of a saved login (nothing written to disk) |
+| `PACHIM_NON_INTERACTIVE` | Never prompt, even in a terminal (same as running in CI) |
+| `PACHIM_SKIP_UPDATE`  | Set to `1` to disable the automatic update check          |
 
 ---
 

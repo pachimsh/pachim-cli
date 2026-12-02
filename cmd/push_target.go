@@ -22,14 +22,9 @@ type pushTarget struct {
 
 func resolvePushTarget(projCfg *config.ProjectConfig, creds *config.Credentials, cwd string) (*pushTarget, error) {
 	if pushSiteFlag != "" {
-		site, ok := projCfg.Sites[pushSiteFlag]
-		if !ok {
-			color.Red("Site '%s' not found in .pachim.json", pushSiteFlag)
-			fmt.Println("Available sites:")
-			for alias := range projCfg.Sites {
-				fmt.Printf("  • %s\n", alias)
-			}
-			return nil, errPushAborted
+		site, err := projectSite(projCfg, pushSiteFlag)
+		if err != nil {
+			return nil, err
 		}
 
 		return &pushTarget{
@@ -60,12 +55,12 @@ func resolvePushTarget(projCfg *config.ProjectConfig, creds *config.Credentials,
 				color.Yellow("No site is mapped to git branch '%s'.", head.Branch)
 			}
 		default:
-			if pushYesFlag {
-				return nil, fmt.Errorf("branch '%s' maps to multiple sites (%s); use --site", head.Branch, strings.Join(matches, ", "))
+			if pushYesFlag || !isInteractive() {
+				return nil, failf(ExitUsage, "Branch '%s' maps to multiple sites (%s); use --site", head.Branch, strings.Join(matches, ", "))
 			}
 			alias, ok := promptSelectSite(projCfg, matches, fmt.Sprintf("Branch '%s' matches multiple sites", head.Branch))
 			if !ok {
-				return nil, errPushAborted
+				return nil, errCancelled
 			}
 			return &pushTarget{
 				Alias: alias,
@@ -83,13 +78,13 @@ func resolvePushTarget(projCfg *config.ProjectConfig, creds *config.Credentials,
 		}, nil
 	}
 
-	if pushYesFlag {
-		return nil, fmt.Errorf("multiple sites configured; use --site or map deploy_branch in .pachim.json")
+	if pushYesFlag || !isInteractive() {
+		return nil, failf(ExitUsage, "Multiple sites configured and none matches the current branch; use --site <alias> or map deploy_branch in .pachim.json")
 	}
 
 	alias, ok := promptSelectSite(projCfg, nil, "Select site to deploy")
 	if !ok {
-		return nil, errPushAborted
+		return nil, errCancelled
 	}
 
 	target := &pushTarget{
@@ -192,7 +187,13 @@ func resolveDeployBranch(target *pushTarget, siteInfo *api.SiteInfo, cwd string)
 	return ""
 }
 
+// readYesNo asks on the terminal. Without one it answers "no", so nothing
+// changes unattended (callers that must proceed check isInteractive first).
 func readYesNo(prompt string, defaultYes bool) bool {
+	if !isInteractive() {
+		return false
+	}
+
 	reader := bufio.NewReader(os.Stdin)
 	fmt.Print(prompt)
 	answer, _ := reader.ReadString('\n')
@@ -204,5 +205,3 @@ func readYesNo(prompt string, defaultYes bool) bool {
 
 	return answer == "y" || answer == "yes"
 }
-
-var errPushAborted = fmt.Errorf("push cancelled")

@@ -4,12 +4,12 @@ import (
 	"fmt"
 
 	"github.com/fatih/color"
-	"github.com/pachimsh/cli/internal/config"
 	"github.com/spf13/cobra"
 )
 
 var gitMergeEnableFlag bool
 var gitMergeDisableFlag bool
+var gitMergeSiteFlag string
 
 var gitMergeCmd = &cobra.Command{
 	Use:   "git-merge",
@@ -23,40 +23,42 @@ completely replaces the existing code.`,
 func init() {
 	gitMergeCmd.Flags().BoolVar(&gitMergeEnableFlag, "enable", false, "Enable git merge for uploads")
 	gitMergeCmd.Flags().BoolVar(&gitMergeDisableFlag, "disable", false, "Disable git merge for uploads")
+	gitMergeCmd.Flags().StringVar(&gitMergeSiteFlag, "site", "", "Target site alias (defaults to the default site)")
 }
 
 func runGitMerge(cmd *cobra.Command, args []string) error {
-	profile := resolveProfile()
-
-	creds, err := config.LoadCredentials(profile)
-	if err != nil {
-		color.Red("You are not logged in. Run: pachim login")
-		return nil
+	if gitMergeEnableFlag && gitMergeDisableFlag {
+		return failf(ExitUsage, "Cannot use --enable and --disable together.")
 	}
 
-	projCfg, err := config.LoadProjectConfig()
+	creds, err := requireCredentials()
 	if err != nil {
-		color.Red("Project not initialized. Run: pachim init")
-		return nil
+		return err
 	}
 
-	site, ok := projCfg.Sites[projCfg.Default]
-	if !ok {
-		color.Red("Default site not found in .pachim.json")
-		return nil
+	projCfg, err := requireProjectConfig()
+	if err != nil {
+		return err
+	}
+
+	site, err := projectSite(projCfg, gitMergeSiteFlag)
+	if err != nil {
+		return err
 	}
 
 	client, err := newAPIClientForSite(creds, site)
 	if err != nil {
-		color.Red("%s", err)
-		return nil
+		return failAPI("Could not resolve workspace", err)
 	}
 
 	if !gitMergeEnableFlag && !gitMergeDisableFlag {
 		info, err := client.GetSiteInfo(site.ID)
 		if err != nil {
-			color.Red("Failed to get site info: %s", err)
-			return nil
+			return failAPI("Failed to get site info", err)
+		}
+
+		if jsonFlag {
+			return printJSON(map[string]any{"site_id": site.ID, "domain": info.Domain, "git_merge": info.GitMerge})
 		}
 
 		fmt.Printf("Site: %s\n", info.Domain)
@@ -72,15 +74,9 @@ func runGitMerge(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if gitMergeEnableFlag && gitMergeDisableFlag {
-		color.Red("Cannot use --enable and --disable together.")
-		return nil
-	}
-
 	info, err := client.GetSiteInfo(site.ID)
 	if err != nil {
-		color.Red("Failed to get site info: %s", err)
-		return nil
+		return failAPI("Failed to get site info", err)
 	}
 
 	needsToggle := (gitMergeEnableFlag && !info.GitMerge) || (gitMergeDisableFlag && info.GitMerge)
@@ -96,8 +92,7 @@ func runGitMerge(cmd *cobra.Command, args []string) error {
 
 	newState, err := client.ToggleGitMerge(site.ID)
 	if err != nil {
-		color.Red("Failed to toggle git merge: %s", err)
-		return nil
+		return failAPI("Failed to toggle git merge", err)
 	}
 
 	if newState {

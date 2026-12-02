@@ -65,8 +65,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		return loginWithPassword(profile)
 	}
 	if err != nil {
-		color.Red("Could not start login: %s", err)
-		return nil
+		return failAPI("Could not start login", err)
 	}
 
 	fmt.Println()
@@ -91,8 +90,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 
 	loginResp, err := pollForApproval(client, device)
 	if err != nil {
-		color.Red("Login failed: %s", err)
-		return nil
+		return &exitError{Code: ExitAuth, Msg: "Login failed", Err: err}
 	}
 
 	return saveLogin(profile, &config.Credentials{
@@ -142,8 +140,7 @@ func loginWithToken(profile, token string) error {
 
 	user, err := client.GetUser()
 	if err != nil {
-		color.Red("That token was not accepted: %s", err)
-		return nil
+		return &exitError{Code: exitCodeFor(err), Msg: "That token was not accepted", Err: err}
 	}
 
 	return saveLogin(profile, &config.Credentials{
@@ -182,8 +179,7 @@ func loginWithPassword(profile string) error {
 
 	loginResp, err := client.Login(email, password)
 	if err != nil {
-		color.Red("Login failed: %s", err)
-		return nil
+		return &exitError{Code: ExitAuth, Msg: "Login failed", Err: err}
 	}
 
 	return saveLogin(profile, &config.Credentials{

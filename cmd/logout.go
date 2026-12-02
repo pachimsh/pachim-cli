@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"os"
+	"strings"
+
 	"github.com/fatih/color"
 	"github.com/pachimsh/cli/internal/config"
 	"github.com/spf13/cobra"
@@ -15,23 +18,21 @@ var logoutCmd = &cobra.Command{
 func runLogout(cmd *cobra.Command, args []string) error {
 	profile := resolveProfile()
 
+	if strings.TrimSpace(os.Getenv(config.TokenEnvVar)) != "" {
+		return failf(ExitUsage, "%s is set, so there is no saved login to remove. Unset it to stop using that key.", config.TokenEnvVar)
+	}
+
 	creds, err := config.LoadCredentials(profile)
 	if err != nil {
 		color.Yellow("You are not logged in.")
 		return nil
 	}
 
-	client, err := newAPIClient(creds)
-	if err != nil {
-		color.Red("%s", err)
-		return nil
-	}
-
-	_ = client.Logout()
+	// Revoke on the server when we can; always remove the local copy.
+	_ = newBaseAPIClient(creds).Logout()
 
 	if err := config.DeleteCredentials(profile); err != nil {
-		color.Red("Failed to remove local credentials: %s", err)
-		return nil
+		return failf(ExitError, "Failed to remove local credentials: %s", err)
 	}
 
 	color.Green("✓ Logged out successfully.")

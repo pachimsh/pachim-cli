@@ -40,29 +40,28 @@ func init() {
 }
 
 func runWorkspaceList(cmd *cobra.Command, args []string) error {
-	profile := resolveProfile()
-
-	creds, err := config.LoadCredentials(profile)
+	creds, err := requireCredentials()
 	if err != nil {
-		color.Red("You are not logged in. Run: pachim login")
-		return nil
+		return err
 	}
 
 	client := newBaseAPIClient(creds)
 	workspaces, err := client.ListWorkspaces()
 	if err != nil {
-		color.Red("Failed to fetch workspaces: %s", err)
-		return nil
-	}
-
-	if len(workspaces) == 0 {
-		color.Yellow("No workspaces found.")
-		return nil
+		return failAPI("Failed to fetch workspaces", err)
 	}
 
 	activeID, err := resolveWorkspaceID(creds, client)
 	if err != nil {
-		color.Red("%s", err)
+		return failAPI("Could not resolve workspace", err)
+	}
+
+	if jsonFlag {
+		return printJSON(map[string]any{"active_id": activeID, "workspaces": workspaces})
+	}
+
+	if len(workspaces) == 0 {
+		color.Yellow("No workspaces found.")
 		return nil
 	}
 
@@ -102,10 +101,9 @@ func runWorkspaceUse(cmd *cobra.Command, args []string) error {
 	profile := resolveProfile()
 	target := strings.TrimSpace(args[0])
 
-	creds, err := config.LoadCredentials(profile)
+	creds, err := requireCredentials()
 	if err != nil {
-		color.Red("You are not logged in. Run: pachim login")
-		return nil
+		return err
 	}
 
 	if isPersonalWorkspaceTarget(target) {
@@ -120,15 +118,12 @@ func runWorkspaceUse(cmd *cobra.Command, args []string) error {
 	client := newBaseAPIClient(creds)
 	workspaces, err := client.ListWorkspaces()
 	if err != nil {
-		color.Red("Failed to fetch workspaces: %s", err)
-		return nil
+		return failAPI("Failed to fetch workspaces", err)
 	}
 
 	workspace, ok := findWorkspace(workspaces, target)
 	if !ok {
-		color.Red("Workspace not found: %s", target)
-		fmt.Println("  Run: pachim workspace list")
-		return nil
+		return failf(ExitUsage, "Workspace not found: %s\n  Run: pachim workspace list", target)
 	}
 
 	if err := config.SetProfileWorkspace(profile, workspace.ID, workspace.Name, workspace.Slug); err != nil {
@@ -144,22 +139,23 @@ func runWorkspaceUse(cmd *cobra.Command, args []string) error {
 func runWorkspaceCurrent(cmd *cobra.Command, args []string) error {
 	profile := resolveProfile()
 
-	creds, err := config.LoadCredentials(profile)
+	creds, err := requireCredentials()
 	if err != nil {
-		color.Red("You are not logged in. Run: pachim login")
-		return nil
+		return err
 	}
 
 	client, err := newAPIClient(creds)
 	if err != nil {
-		color.Red("%s", err)
-		return nil
+		return failAPI("Could not resolve workspace", err)
 	}
 
 	current, err := client.GetCurrentWorkspace()
 	if err != nil {
-		color.Red("Failed to fetch current workspace: %s", err)
-		return nil
+		return failAPI("Failed to fetch current workspace", err)
+	}
+
+	if jsonFlag {
+		return printJSON(map[string]any{"profile": profile, "selected_id": client.WorkspaceID, "workspace": current})
 	}
 
 	fmt.Println()

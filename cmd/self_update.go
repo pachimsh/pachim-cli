@@ -1,9 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
-	"github.com/fatih/color"
 	"github.com/pachimsh/cli/internal/update"
 	"github.com/spf13/cobra"
 )
@@ -20,8 +17,7 @@ Example:
 
 func runSelfUpdate(cmd *cobra.Command, args []string) error {
 	if err := update.SelfUpdate(CurrentVersion()); err != nil {
-		color.Red("%s", err)
-		return fmt.Errorf("%w", err)
+		return failf(ExitError, "%s", err)
 	}
 
 	return nil

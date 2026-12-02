@@ -37,13 +37,13 @@ type deployPlan struct {
 
 func buildDeployPlan(target *pushTarget, siteInfo *api.SiteInfo, cwd string) *deployPlan {
 	plan := &deployPlan{
-		Target:          target,
-		SiteInfo:        siteInfo,
-		CWD:             cwd,
-		Branch:          resolveDeployBranch(target, siteInfo, cwd),
-		AutoResolved:    target.AutoResolved,
-		FirstDeploy:     siteInfo.SetupType == "",
-		HasActiveDeploy: siteInfo.ActiveDeployment != nil,
+		Target:           target,
+		SiteInfo:         siteInfo,
+		CWD:              cwd,
+		Branch:           resolveDeployBranch(target, siteInfo, cwd),
+		AutoResolved:     target.AutoResolved,
+		FirstDeploy:      siteInfo.SetupType == "",
+		HasActiveDeploy:  siteInfo.ActiveDeployment != nil,
 		GitMergeDisabled: !siteInfo.GitMerge && siteInfo.SetupType != "",
 	}
 
@@ -152,12 +152,52 @@ func printDeployPlan(p *deployPlan) {
 	fmt.Println("└" + strings.Repeat("─", 59))
 }
 
+// summary is the machine-readable form of the plan (status --json, push --dry-run --json).
+func (p *deployPlan) summary() map[string]any {
+	mode := "git_merge"
+	if p.GitMergeDisabled {
+		mode = "full_replace"
+	} else if p.FirstDeploy {
+		mode = "first_deploy"
+	}
+
+	out := map[string]any{
+		"site_id":           p.Target.Site.ID,
+		"domain":            p.Target.Site.Domain,
+		"alias":             p.Target.Alias,
+		"branch":            p.Branch,
+		"commit":            p.CommitShort,
+		"mode":              mode,
+		"uncommitted_files": p.DirtyCount,
+		"branch_mismatch":   p.BranchMismatch,
+		"production_risk":   p.ProductionRisk,
+		"active_deployment": nil,
+	}
+	if p.SiteInfo != nil && p.SiteInfo.ActiveDeployment != nil {
+		out["active_deployment"] = p.SiteInfo.ActiveDeployment
+	}
+
+	return out
+}
+
 func resolveDeployPlan(client *api.Client, p *deployPlan, yes, force, dryRun bool) (deployPlanDecision, bool, error) {
 	if dryRun {
-		printDeployPlan(p)
-		fmt.Println()
-		color.Cyan("  Dry run — no deployment started.")
+		if !jsonFlag {
+			printDeployPlan(p)
+			fmt.Println()
+			color.Cyan("  Dry run — no deployment started.")
+		}
 		return planCancelled, false, nil
+	}
+
+	if !p.canSilentDeploy(yes, force) && !isInteractive() {
+		printDeployPlan(p)
+		if p.ProductionRisk && !force {
+			return planCancelled, false, failf(ExitUsage,
+				"Refusing to deploy a production branch with %d uncommitted change(s) without a terminal. Commit them, or re-run with --yes --force.",
+				p.DirtyCount)
+		}
+		return planCancelled, false, errNeedsConfirmation("This deploy")
 	}
 
 	if p.canSilentDeploy(yes, force) {
@@ -229,8 +269,8 @@ func resolveDeployPlan(client *api.Client, p *deployPlan, yes, force, dryRun boo
 	}
 
 	if enableGitMerge {
-		if !enableGitMergeOnServer(client, p.Target.Site.ID) {
-			return planCancelled, false, nil
+		if err := enableGitMergeOnServer(client, p.Target.Site.ID); err != nil {
+			return planCancelled, false, err
 		}
 	}
 
@@ -247,14 +287,13 @@ func readPlanChoice(defaultChoice string) string {
 	return answer
 }
 
-func enableGitMergeOnServer(client *api.Client, siteID string) bool {
+func enableGitMergeOnServer(client *api.Client, siteID string) error {
 	enabled, err := client.ToggleGitMerge(siteID)
 	if err != nil {
-		color.Red("Failed to enable git merge: %s", err)
-		return false
+		return failAPI("Failed to enable git merge", err)
 	}
 	if enabled && !quietFlag {
 		logSuccess("✓ Git merge enabled.")
 	}
-	return true
+	return nil
 }

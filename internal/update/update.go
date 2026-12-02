@@ -26,6 +26,8 @@ const (
 	checkCacheFile = "update-check.json"
 	cacheTTL       = 1 * time.Hour
 	httpTimeout    = 15 * time.Second
+	// backgroundCheckTimeout bounds the automatic check that runs before commands.
+	backgroundCheckTimeout = 3 * time.Second
 )
 
 type checkCache struct {
@@ -46,22 +48,35 @@ func MaybePromptAndUpdate(currentVersion string, args []string) error {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), httpTimeout)
-	defer cancel()
+	latest, ok := cachedLatestVersion()
+	if !ok {
+		// Background check before every command: keep it short so a slow or
+		// filtered mirror never delays the user's actual command by much.
+		checkCtx, cancel := context.WithTimeout(context.Background(), backgroundCheckTimeout)
+		defer cancel()
 
-	latest, err := fetchLatestVersion(ctx)
-	if err != nil {
-		return nil
+		var err error
+		latest, err = fetchLatestFromMirror(checkCtx)
+		if err != nil || latest == "" {
+			// Remember the failed check (empty version) so we do not retry on every
+			// command; readCache ignores empty entries, so self-update is unaffected.
+			writeCache("")
+			return nil
+		}
+		writeCache(latest)
 	}
 
 	if !isNewer(currentVersion, latest) {
 		return nil
 	}
 
-	fmt.Println()
-	color.Yellow("⚠ A new version of pachim is available: %s (you have %s)", latest, normalizeVersion(currentVersion))
+	ctx, cancel := context.WithTimeout(context.Background(), selfUpdateTimeout)
+	defer cancel()
+
+	fmt.Fprintln(os.Stderr)
+	color.New(color.FgYellow).Fprintf(os.Stderr, "⚠ A new version of pachim is available: %s (you have %s)\n", latest, normalizeVersion(currentVersion))
 	printMSIAdminHint()
-	fmt.Print("Would you like to update now? [y/N]: ")
+	fmt.Fprint(os.Stderr, "Would you like to update now? [y/N]: ")
 
 	reader := bufio.NewReader(os.Stdin)
 	answer, _ := reader.ReadString('\n')
@@ -330,6 +345,31 @@ func readCache() (string, bool) {
 	}
 
 	if cache.Latest == "" || time.Since(cache.CheckedAt) > cacheTTL {
+		return "", false
+	}
+
+	return cache.Latest, true
+}
+
+// cachedLatestVersion reports whether a check ran within cacheTTL. ok is true even
+// when that check failed (latest == ""), so the next command skips the network.
+func cachedLatestVersion() (latest string, ok bool) {
+	path, err := cachePath()
+	if err != nil {
+		return "", false
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+
+	var cache checkCache
+	if err := json.Unmarshal(data, &cache); err != nil {
+		return "", false
+	}
+
+	if time.Since(cache.CheckedAt) > cacheTTL {
 		return "", false
 	}
 

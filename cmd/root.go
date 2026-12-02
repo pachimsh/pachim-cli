@@ -26,19 +26,29 @@ Use "pachim self-update" to upgrade the CLI to the latest release.`,
 }
 
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	err := rootCmd.Execute()
+	if err == nil {
+		return
 	}
+
+	reportError(err)
+	os.Exit(exitCodeFor(err))
 }
 
 func init() {
-	rootCmd.CompletionOptions.DisableDefaultCmd = true
+	rootCmd.SilenceErrors = true
+	rootCmd.SilenceUsage = true
+	rootCmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return &exitError{Code: ExitUsage, Msg: fmt.Sprintf("%s\nRun '%s --help' for usage.", err, cmd.CommandPath())}
+	})
+
 	rootCmd.PersistentFlags().StringVar(&apiURLFlag, "api-url", "", "Override API base URL (default: https://api.pachim.sh)")
 	_ = rootCmd.PersistentFlags().MarkHidden("api-url")
 	rootCmd.PersistentFlags().StringVar(&profileFlag, "profile", "", "Use a specific profile (default: \"default\")")
 
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
+		enterJSONMode()
+
 		if shouldSkipUpdateCheck(cmd) {
 			return
 		}
@@ -48,6 +58,16 @@ func init() {
 
 func shouldSkipUpdateCheck(cmd *cobra.Command) bool {
 	if cmd.Name() == "__set-api-url" || cmd.Name() == "self-update" {
+		return true
+	}
+
+	// Never prompt (or spend time on the network) in CI, pipes or --json runs.
+	if !isInteractive() {
+		return true
+	}
+
+	switch cmd.Name() {
+	case "completion", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		return true
 	}
 

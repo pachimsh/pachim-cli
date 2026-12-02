@@ -2,30 +2,39 @@ package ui
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/fatih/color"
 	"github.com/pachimsh/cli/internal/api"
 )
 
+var (
+	errRed    = color.New(color.FgRed)
+	errYellow = color.New(color.FgYellow)
+)
+
+// PrintAPIError writes a structured API error (with hints) to stderr.
 func PrintAPIError(title string, err error) {
+	w := os.Stderr
+
 	if apiErr, ok := api.AsAPIError(err); ok {
 		if title != "" {
-			color.Red("%s", title)
+			errRed.Fprintln(w, title)
 		}
 
 		if apiErr.Message != "" {
-			fmt.Printf("  %s\n", apiErr.Message)
+			fmt.Fprintf(w, "  %s\n", apiErr.Message)
 		}
 
 		for _, detail := range apiErr.Details {
-			fmt.Printf("  • %s\n", detail)
+			fmt.Fprintf(w, "  • %s\n", detail)
 		}
 
 		if len(apiErr.Hints) > 0 {
-			fmt.Println()
-			color.Yellow("What you can do:")
+			fmt.Fprintln(w)
+			errYellow.Fprintln(w, "What you can do:")
 			for _, hint := range apiErr.Hints {
-				fmt.Printf("  → %s\n", hint)
+				fmt.Fprintf(w, "  → %s\n", hint)
 			}
 		}
 
@@ -33,9 +42,9 @@ func PrintAPIError(title string, err error) {
 	}
 
 	if title != "" {
-		color.Red("%s: %s", title, err)
+		errRed.Fprintf(w, "%s: %s\n", title, err)
 		return
 	}
 
-	color.Red("%s", err)
+	errRed.Fprintln(w, err)
 }

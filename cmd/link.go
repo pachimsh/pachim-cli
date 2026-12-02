@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var errLinkSyncRequired = fmt.Errorf("branch mappings incomplete — run: pachim link sync")
+var errLinkSyncRequired = failf(ExitError, "Branch mappings are incomplete. Run: pachim link sync")
 
 var linkCmd = &cobra.Command{
 	Use:   "link",
@@ -43,18 +43,10 @@ func runLinkSync(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := syncProjectConfigWithServer(ctx.projCfg, ctx.creds); err != nil {
-		if err == errNoConfiguredSites {
-			color.Red("No sites configured. Run: pachim init")
-			return nil
-		}
 		return err
 	}
 
 	if err := runLinkBranchSetup(ctx.projCfg, ctx.creds, ctx.cwd); err != nil {
-		if err == errPushAborted {
-			color.Cyan("Cancelled.")
-			return nil
-		}
 		return err
 	}
 
@@ -67,10 +59,13 @@ func runLinkSync(cmd *cobra.Command, args []string) error {
 }
 
 func runLinkShow(cmd *cobra.Command, args []string) error {
-	projCfg, err := config.LoadProjectConfig()
+	projCfg, err := requireProjectConfig()
 	if err != nil {
-		color.Red("Project not initialized. Run: pachim init")
-		return nil
+		return err
+	}
+
+	if jsonFlag {
+		return printJSON(projCfg)
 	}
 
 	cwd, _ := os.Getwd()
@@ -147,17 +142,15 @@ func loadProjectContext(requireLogin bool) (*projectContext, error) {
 	var creds *config.Credentials
 	var err error
 	if requireLogin {
-		creds, err = config.LoadCredentials(profile)
+		creds, err = requireCredentials()
 		if err != nil {
-			color.Red("You are not logged in. Run: pachim login")
-			return nil, errPushAborted
+			return nil, err
 		}
 	}
 
-	projCfg, err := config.LoadProjectConfig()
+	projCfg, err := requireProjectConfig()
 	if err != nil {
-		color.Red("Project not initialized. Run: pachim init")
-		return nil, errPushAborted
+		return nil, err
 	}
 
 	cwd, err := os.Getwd()
@@ -175,8 +168,7 @@ func loadProjectContext(requireLogin bool) (*projectContext, error) {
 	if creds != nil {
 		client, err := newAPIClient(creds)
 		if err != nil {
-			color.Red("%s", err)
-			return nil, errPushAborted
+			return nil, failAPI("Could not resolve workspace", err)
 		}
 
 		ctx.client = client

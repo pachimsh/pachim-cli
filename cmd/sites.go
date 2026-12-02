@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"github.com/fatih/color"
-	"github.com/pachimsh/cli/internal/config"
 	"github.com/spf13/cobra"
 )
 
@@ -13,20 +12,20 @@ var sitesCmd = &cobra.Command{
 }
 
 func runSites(cmd *cobra.Command, args []string) error {
-	profile := resolveProfile()
-
-	creds, err := config.LoadCredentials(profile)
+	creds, err := requireCredentials()
 	if err != nil {
-		color.Red("You are not logged in. Run: pachim login")
-		return nil
+		return err
 	}
 
 	client := newCatalogAPIClient(creds)
 
 	catalog, err := client.ListCatalog()
 	if err != nil {
-		color.Red("Failed to fetch sites: %s", err)
-		return nil
+		return failAPI("Failed to fetch sites", err)
+	}
+
+	if jsonFlag {
+		return printJSON(catalog)
 	}
 
 	entries := flattenCatalog(catalog)

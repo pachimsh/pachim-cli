@@ -11,6 +11,7 @@ func init() {
 func registerCommands() {
 	initOutputFlags()
 	initClientFlags()
+	initJSONFlag()
 
 	rootCmd.AddCommand(
 		loginCmd,

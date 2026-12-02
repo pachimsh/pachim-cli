@@ -16,11 +16,28 @@ var DefaultBaseURL = "https://api.pachim.sh"
 
 const WorkspaceContextHeader = "X-Workspace-Id"
 
+// RequestTimeout bounds every ordinary API call.
+const RequestTimeout = 30 * time.Second
+
+// UploadResponseTimeout is how long we wait for the server to answer after the
+// whole package was sent (it copies the file to the target server first).
+const UploadResponseTimeout = 15 * time.Minute
+
 type Client struct {
 	BaseURL     string
 	Token       string
 	WorkspaceID string
 	HTTPClient  *http.Client
+	// UploadClient has no overall deadline (large uploads on slow links), but
+	// still gives up if the server never answers.
+	UploadClient *http.Client
+}
+
+func newUploadHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = UploadResponseTimeout
+
+	return &http.Client{Transport: transport}
 }
 
 type APIResponse struct {
@@ -56,13 +73,13 @@ type Site struct {
 }
 
 type CatalogWorkspace struct {
-	ID              string  `json:"id"`
-	Name            string  `json:"name"`
-	Slug            string  `json:"slug"`
-	Type            string  `json:"type"`
-	IsPersonal      bool    `json:"is_personal"`
-	CurrentUserRole string  `json:"current_user_role"`
-	Sites           []Site  `json:"sites"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Slug            string `json:"slug"`
+	Type            string `json:"type"`
+	IsPersonal      bool   `json:"is_personal"`
+	CurrentUserRole string `json:"current_user_role"`
+	Sites           []Site `json:"sites"`
 }
 
 type Catalog struct {
@@ -139,8 +156,9 @@ func NewClient(baseURL, token string) *Client {
 		BaseURL: baseURL,
 		Token:   token,
 		HTTPClient: &http.Client{
-			Timeout: 20000 * time.Second,
+			Timeout: RequestTimeout,
 		},
+		UploadClient: newUploadHTTPClient(),
 	}
 }
 
@@ -357,20 +375,27 @@ func (c *Client) DeployWithProgress(siteID, zipPath string, opts *DeployUploadOp
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	c.applyAuthHeaders(req)
 
-	httpResp, err := c.HTTPClient.Do(req)
+	uploader := c.UploadClient
+	if uploader == nil {
+		uploader = newUploadHTTPClient()
+	}
+
+	httpResp, err := uploader.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
 	defer httpResp.Body.Close()
 
-	if copyErr := <-errCh; copyErr != nil {
-		return nil, fmt.Errorf("failed to prepare upload: %w", copyErr)
-	}
-
 	respBody, _ := io.ReadAll(httpResp.Body)
 
+	// Check the status first: a server that rejects the request early (401, 403,
+	// 413…) closes the pipe, and that write error would hide the real reason.
 	if httpResp.StatusCode != http.StatusOK {
 		return nil, parseHTTPError(httpResp.StatusCode, respBody)
+	}
+
+	if copyErr := <-errCh; copyErr != nil {
+		return nil, fmt.Errorf("failed to prepare upload: %w", copyErr)
 	}
 
 	var apiResp APIResponse

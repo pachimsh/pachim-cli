@@ -35,8 +35,8 @@ func runLinkBranchSetup(projCfg *config.ProjectConfig, creds *config.Credentials
 		return nil
 	}
 
-	if pushYesFlag {
-		return fmt.Errorf("deploy_branch is missing in .pachim.json and on Pachim; run once without --yes to configure branch mappings")
+	if pushYesFlag || !isInteractive() {
+		return failf(ExitUsage, "deploy_branch is missing in .pachim.json and on Pachim; run 'pachim link sync' once in a terminal to configure branch mappings")
 	}
 
 	fmt.Println()
@@ -189,7 +189,7 @@ func offerSaveDeployBranchMapping(projCfg *config.ProjectConfig, creds *config.C
 	site.DeployBranch = branch
 	projCfg.Sites[alias] = site
 	if err := config.SaveProjectConfig(projCfg); err != nil {
-		color.Red("Failed to save .pachim.json: %s", err)
+		reportError(failf(ExitError, "Failed to save .pachim.json: %s", err))
 		return
 	}
 

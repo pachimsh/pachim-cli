@@ -23,12 +23,13 @@ Creates a .pachim.json config file in the project root.`,
 }
 
 func runInit(cmd *cobra.Command, args []string) error {
-	profile := resolveProfile()
-
-	creds, err := config.LoadCredentials(profile)
+	creds, err := requireCredentials()
 	if err != nil {
-		color.Red("You are not logged in. Run: pachim login")
-		return nil
+		return err
+	}
+
+	if !isInteractive() {
+		return failf(ExitUsage, "pachim init is interactive. Run it once in a terminal and commit or copy the resulting .pachim.json.")
 	}
 
 	client := newCatalogAPIClient(creds)
@@ -37,14 +38,12 @@ func runInit(cmd *cobra.Command, args []string) error {
 
 	catalog, err := client.ListCatalog()
 	if err != nil {
-		color.Red("Failed to fetch sites: %s", err)
-		return nil
+		return failAPI("Failed to fetch sites", err)
 	}
 
 	entries := flattenCatalog(catalog)
 	if len(entries) == 0 {
-		color.Yellow("No sites found. Create a site on Pachim first.")
-		return nil
+		return failf(ExitError, "No sites found. Create a site on Pachim first.")
 	}
 
 	printCatalogPicker("Select a site to link this project:", catalog, entries)
@@ -73,13 +72,11 @@ func runInit(cmd *cobra.Command, args []string) error {
 		sel = strings.TrimSpace(sel)
 		idx, err := strconv.Atoi(sel)
 		if err != nil || idx < 1 || idx > len(entries) {
-			color.Red("Invalid selection: %s", sel)
-			return nil
+			return failf(ExitUsage, "Invalid selection: %s", sel)
 		}
 		entry, ok := findCatalogEntry(entries, idx)
 		if !ok {
-			color.Red("Invalid selection: %s", sel)
-			return nil
+			return failf(ExitUsage, "Invalid selection: %s", sel)
 		}
 		selectedEntries = append(selectedEntries, entry)
 	}

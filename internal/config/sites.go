@@ -83,18 +83,57 @@ func SiteAliasForBranch(cfg *ProjectConfig, branch string) string {
 	return ""
 }
 
-// PruneStaleSites removes configured sites whose IDs are not present on Pachim.
-// Returns removed aliases and whether the config was changed (including default fixes).
-func PruneStaleSites(cfg *ProjectConfig, validSiteIDs map[string]struct{}) (removed []string, changed bool) {
-	if cfg == nil || len(cfg.Sites) == 0 {
-		return nil, false
+// CatalogScope describes which workspaces a catalog response covers. A token
+// pinned to one workspace (API key) only sees that workspace, so a site that
+// belongs to another workspace is "unknown", not "deleted".
+type CatalogScope struct {
+	SiteIDs          map[string]struct{}
+	WorkspaceIDs     map[string]struct{}
+	IncludesPersonal bool
+}
+
+// StaleSites returns aliases (sorted) of sites that are missing from a catalog
+// which does cover their workspace. Sites outside the catalog's scope are kept.
+func StaleSites(cfg *ProjectConfig, scope CatalogScope) []string {
+	if cfg == nil || len(cfg.Sites) == 0 || len(scope.SiteIDs) == 0 && len(scope.WorkspaceIDs) == 0 && !scope.IncludesPersonal {
+		return nil
 	}
 
+	var stale []string
 	for alias, site := range cfg.Sites {
-		if _, ok := validSiteIDs[site.ID]; ok {
+		if _, ok := scope.SiteIDs[site.ID]; ok {
 			continue
 		}
 
+		workspaceID := strings.TrimSpace(site.WorkspaceID)
+		if workspaceID == "" {
+			workspaceID = strings.TrimSpace(cfg.WorkspaceID)
+		}
+
+		covered := scope.IncludesPersonal
+		if workspaceID != "" {
+			_, covered = scope.WorkspaceIDs[workspaceID]
+		}
+
+		if covered {
+			stale = append(stale, alias)
+		}
+	}
+
+	sort.Strings(stale)
+	return stale
+}
+
+// RemoveSites deletes the given aliases and repairs the default site.
+func RemoveSites(cfg *ProjectConfig, aliases []string) (removed []string, changed bool) {
+	if cfg == nil || len(aliases) == 0 {
+		return nil, false
+	}
+
+	for _, alias := range aliases {
+		if _, ok := cfg.Sites[alias]; !ok {
+			continue
+		}
 		delete(cfg.Sites, alias)
 		removed = append(removed, alias)
 		changed = true

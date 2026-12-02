@@ -5,7 +5,6 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/pachimsh/cli/internal/config"
-	"github.com/pachimsh/cli/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -26,9 +25,6 @@ func init() {
 func runStatus(cmd *cobra.Command, args []string) error {
 	ctx, err := loadProjectContext(true)
 	if err != nil {
-		if err == errPushAborted {
-			return nil
-		}
 		return err
 	}
 
@@ -38,26 +34,29 @@ func runStatus(cmd *cobra.Command, args []string) error {
 
 	target, err := resolvePushTarget(ctx.projCfg, ctx.creds, ctx.cwd)
 	if err != nil {
-		if err == errPushAborted {
-			return nil
-		}
-		color.Red("%s", err)
-		return nil
+		return err
 	}
 
 	siteClient, err := newAPIClientForSite(ctx.creds, target.Site)
 	if err != nil {
-		color.Red("%s", err)
-		return nil
+		return failAPI("Could not resolve workspace", err)
 	}
 
 	siteInfo, err := siteClient.GetSiteInfo(target.Site.ID)
 	if err != nil {
-		ui.PrintAPIError("Failed to fetch site info", err)
-		return nil
+		return failAPI("Failed to fetch site info", err)
 	}
 
 	plan := buildDeployPlan(target, siteInfo, ctx.cwd)
+	missing := config.SitesMissingDeployBranch(ctx.projCfg)
+
+	if jsonFlag {
+		out := plan.summary()
+		out["ready"] = plan.canSilentDeploy(false, false)
+		out["sites_missing_branch"] = missing
+		return printJSON(out)
+	}
+
 	printDeployPlan(plan)
 
 	if plan.canSilentDeploy(false, false) {
@@ -68,7 +67,6 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		color.Yellow("  Review warnings above — run: pachim push")
 	}
 
-	missing := config.SitesMissingDeployBranch(ctx.projCfg)
 	if len(missing) > 0 {
 		color.Yellow("  %d site(s) need branch mapping — run: pachim link sync", len(missing))
 	}

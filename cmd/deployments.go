@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/fatih/color"
-	"github.com/pachimsh/cli/internal/config"
 	"github.com/spf13/cobra"
 )
 
@@ -27,45 +26,33 @@ func init() {
 }
 
 func runDeployments(cmd *cobra.Command, args []string) error {
-	profile := resolveProfile()
-
-	creds, err := config.LoadCredentials(profile)
+	creds, err := requireCredentials()
 	if err != nil {
-		color.Red("You are not logged in. Run: pachim login")
-		return nil
+		return err
 	}
 
-	projCfg, err := config.LoadProjectConfig()
+	projCfg, err := requireProjectConfig()
 	if err != nil {
-		color.Red("Project not initialized. Run: pachim init")
-		return nil
+		return err
 	}
 
-	targetAlias := deploymentsSiteFlag
-	if targetAlias == "" {
-		targetAlias = projCfg.Default
-	}
-
-	site, ok := projCfg.Sites[targetAlias]
-	if !ok {
-		color.Red("Site '%s' not found in .pachim.json", targetAlias)
-		fmt.Println("Available sites:")
-		for alias := range projCfg.Sites {
-			fmt.Printf("  • %s\n", alias)
-		}
-		return nil
+	site, err := projectSite(projCfg, deploymentsSiteFlag)
+	if err != nil {
+		return err
 	}
 
 	client, err := newAPIClientForSite(creds, site)
 	if err != nil {
-		color.Red("%s", err)
-		return nil
+		return failAPI("Could not resolve workspace", err)
 	}
 
 	result, err := client.ListDeployments(site.ID, deploymentsLimitFlag)
 	if err != nil {
-		color.Red("Failed to fetch deployments: %s", err)
-		return nil
+		return failAPI("Failed to fetch deployments", err)
+	}
+
+	if jsonFlag {
+		return printJSON(result)
 	}
 
 	if len(result.Deployments) == 0 {

@@ -22,21 +22,21 @@ If no alias is provided, an interactive selection is shown.`,
 }
 
 func runUse(cmd *cobra.Command, args []string) error {
-	projCfg, err := config.LoadProjectConfig()
+	projCfg, err := requireProjectConfig()
 	if err != nil {
-		color.Red("Project not initialized. Run: pachim init")
-		return nil
+		return err
 	}
 
 	if len(projCfg.Sites) == 0 {
-		color.Red("No sites configured. Run: pachim init")
-		return nil
+		return errNoConfiguredSite
 	}
 
 	var targetAlias string
 
 	if len(args) == 1 {
 		targetAlias = args[0]
+	} else if !isInteractive() {
+		return failf(ExitUsage, "Pass the site alias: pachim use <alias>")
 	} else {
 		fmt.Println()
 		fmt.Println("Configured sites:")
@@ -63,19 +63,13 @@ func runUse(cmd *cobra.Command, args []string) error {
 
 		idx, err := strconv.Atoi(input)
 		if err != nil || idx < 1 || idx > len(aliases) {
-			color.Red("Invalid selection.")
-			return nil
+			return failf(ExitUsage, "Invalid selection.")
 		}
 		targetAlias = aliases[idx-1]
 	}
 
-	if _, ok := projCfg.Sites[targetAlias]; !ok {
-		color.Red("Site '%s' not found in .pachim.json", targetAlias)
-		fmt.Println("Available sites:")
-		for alias := range projCfg.Sites {
-			fmt.Printf("  • %s\n", alias)
-		}
-		return nil
+	if _, err := projectSite(projCfg, targetAlias); err != nil {
+		return err
 	}
 
 	projCfg.Default = targetAlias
