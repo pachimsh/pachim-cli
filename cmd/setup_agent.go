@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 // The Pachim MCP server accepts a workspace API key as a bearer token. The key is never written to
@@ -23,6 +25,7 @@ var (
 	setupNameFlag    string
 	setupDryRunFlag  bool
 	setupForceFlag   bool
+	setupKeyFlag     string
 	setupAgentOrder  = []string{"claude-code", "cursor", "codex", "copilot", "opencode", "grok", "pi", "antigravity", "devin", "print"}
 	agentDescription = map[string]string{
 		"claude-code": "Claude Code (runs `claude mcp add`)",
@@ -43,8 +46,14 @@ var setupCmd = &cobra.Command{
 	Short: "Set up Pachim for your tools",
 }
 
-var setupAgentCmd = &cobra.Command{
-	Use:   "agent",
+// agentCmd is the short form: pachim agent [name].
+var agentCmd = newAgentCmd("agent [name]")
+
+var setupAgentCmd = newAgentCmd("agent [name]")
+
+func newAgentCmd(use string) *cobra.Command {
+	c := &cobra.Command{
+	Use:   use,
 	Short: "Register the Pachim MCP server in an AI coding agent",
 	Long: `Adds the Pachim MCP server to an AI coding agent so it can list servers, read logs,
 deploy and more, with the same permissions as a workspace API key.
@@ -57,23 +66,34 @@ workspace settings > API keys, then set the variable once:
   bash/zsh:    export PACHIM_API_KEY=<key>   (put it in your shell profile)
 
 Agents: ` + strings.Join(setupAgentOrder, ", ") + `.
-Without --agent, agents found on this machine are listed and you choose.`,
-	Example: `  pachim setup agent --agent claude-code
-  pachim setup agent --agent cursor --scope project
-  pachim setup agent --agent print`,
-	Args: cobra.NoArgs,
+Without a name, the agent found on this machine is used (you choose if there are several).
+
+Pass --key to save the key as the environment variable too (user level on Windows, your shell
+profile on macOS/Linux). Without --key you are asked for it when the variable is not set yet.`,
+	Example: `  pachim agent
+  pachim agent claude-code --key pk_xxx
+  pachim agent cursor --scope project`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: runSetupAgent,
+	}
+
+	f := c.Flags()
+	f.StringVar(&setupAgentFlag, "agent", "", "Agent to configure ("+strings.Join(setupAgentOrder, "|")+")")
+	f.StringVar(&setupScopeFlag, "scope", "user", "Where to save it: user (all projects) or project (this directory)")
+	f.StringVar(&setupEnvVarFlag, "env-var", "PACHIM_API_KEY", "Environment variable that holds the workspace API key")
+	f.StringVar(&setupNameFlag, "name", "pachim", "Name of the MCP server entry")
+	f.StringVar(&setupKeyFlag, "key", "", "Workspace API key; saved as the environment variable (not in the agent config)")
+	f.BoolVar(&setupDryRunFlag, "dry-run", false, "Show what would change without writing anything")
+	f.BoolVar(&setupForceFlag, "force", false, "Replace an existing entry with the same name")
+
+	return c
 }
 
 func init() {
-	setupAgentCmd.Flags().StringVar(&setupAgentFlag, "agent", "", "Agent to configure ("+strings.Join(setupAgentOrder, "|")+")")
-	setupAgentCmd.Flags().StringVar(&setupScopeFlag, "scope", "user", "Where to save it: user (all projects) or project (this directory)")
-	setupAgentCmd.Flags().StringVar(&setupEnvVarFlag, "env-var", "PACHIM_API_KEY", "Environment variable that holds the workspace API key")
-	setupAgentCmd.Flags().StringVar(&setupNameFlag, "name", "pachim", "Name of the MCP server entry")
-	setupAgentCmd.Flags().BoolVar(&setupDryRunFlag, "dry-run", false, "Show what would change without writing anything")
-	setupAgentCmd.Flags().BoolVar(&setupForceFlag, "force", false, "Replace an existing entry with the same name")
 	setupCmd.AddCommand(setupAgentCmd)
 }
+
+var _ = agentCmd
 
 func mcpEndpoint() string {
 	return strings.TrimRight(resolveBaseURL(), "/") + "/mcp/pachim"
@@ -93,6 +113,10 @@ func runSetupAgent(cmd *cobra.Command, args []string) error {
 	}
 
 	agent := strings.ToLower(strings.TrimSpace(setupAgentFlag))
+	if len(args) == 1 {
+		agent = strings.ToLower(strings.TrimSpace(args[0]))
+	}
+
 	if agent == "" {
 		var err error
 		if agent, err = chooseAgent(); err != nil {
@@ -106,10 +130,12 @@ func runSetupAgent(cmd *cobra.Command, args []string) error {
 
 	spec := mcpSpec{Name: setupNameFlag, URL: mcpEndpoint(), EnvVar: setupEnvVarFlag}
 
-	var (
-		note string
-		err  error
-	)
+	keyNote, err := saveKey(spec)
+	if err != nil {
+		return err
+	}
+
+	var note string
 
 	switch agent {
 	case "claude-code":
@@ -145,6 +171,11 @@ func runSetupAgent(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Println(note)
+
+	if keyNote != "" {
+		fmt.Println(keyNote)
+	}
+
 	printKeyReminder(spec)
 
 	return nil
@@ -242,8 +273,24 @@ func dirExists(path string) bool {
 }
 
 func chooseAgent() (string, error) {
+	var found []string
+
+	for _, a := range setupAgentOrder {
+		if a != "devin" && a != "print" && agentDetected(a) {
+			found = append(found, a)
+		}
+	}
+
+	if len(found) == 1 {
+		if !jsonFlag {
+			fmt.Printf("Found %s on this machine.\n", found[0])
+		}
+
+		return found[0], nil
+	}
+
 	if !isInteractive() {
-		return "", failf(ExitUsage, "Choose an agent with --agent (%s).", strings.Join(setupAgentOrder, ", "))
+		return "", failf(ExitUsage, "Choose an agent: pachim agent <name> (%s).", strings.Join(setupAgentOrder, ", "))
 	}
 
 	fmt.Println("Which agent do you want to set up?")
@@ -533,4 +580,90 @@ func printGeneric(spec mcpSpec, devin bool) string {
 
 
 	return b.String()
+}
+
+// ---- API key -> environment variable ------------------------------------------------------------
+
+// saveKey stores the workspace API key in the environment variable the agent reads. The key is taken
+// from --key or, when the variable is not set yet, asked for with hidden input. It never goes into
+// the agent's config file.
+func saveKey(spec mcpSpec) (string, error) {
+	key := strings.TrimSpace(setupKeyFlag)
+
+	if key == "" && os.Getenv(spec.EnvVar) == "" && isInteractive() && !setupDryRunFlag {
+		fmt.Printf("Paste a workspace API key to save as %s (Enter to skip): ", spec.EnvVar)
+
+		raw, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Println()
+
+		if err == nil {
+			key = strings.TrimSpace(string(raw))
+		}
+	}
+
+	if key == "" {
+		return "", nil
+	}
+
+	if !validKey(key) {
+		return "", failf(ExitUsage, "The API key has characters that are not valid in a key; copy it again.")
+	}
+
+	if setupDryRunFlag {
+		return fmt.Sprintf("Would save the key as the environment variable %s.", spec.EnvVar), nil
+	}
+
+	where, err := persistEnvVar(spec.EnvVar, key)
+	if err != nil {
+		return "", err
+	}
+
+	_ = os.Setenv(spec.EnvVar, key)
+
+	return "✓ Saved the key as " + spec.EnvVar + " (" + where + ")", nil
+}
+
+func persistEnvVar(name, value string) (string, error) {
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("setx", name, value).CombinedOutput(); err != nil {
+			return "", failf(ExitError, "Could not save the variable: %s", strings.TrimSpace(string(out)))
+		}
+
+		return "user environment; open a new terminal and restart the agent", nil
+	}
+
+	home, _ := os.UserHomeDir()
+	profile := filepath.Join(home, ".bashrc")
+
+	if strings.HasSuffix(os.Getenv("SHELL"), "zsh") {
+		profile = filepath.Join(home, ".zshrc")
+	}
+
+	existing, _ := os.ReadFile(profile)
+	if strings.Contains(string(existing), "export "+name+"=") {
+		return "", failf(ExitUsage, "%s already sets %s. Edit that line to change the key.", profile, name)
+	}
+
+	f, err := os.OpenFile(profile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", failf(ExitError, "Could not write %s: %v", profile, err)
+	}
+	defer f.Close()
+
+	if _, err := fmt.Fprintf(f, "\nexport %s='%s'\n", name, value); err != nil {
+		return "", failf(ExitError, "Could not write %s: %v", profile, err)
+	}
+
+	return profile + "; open a new terminal and restart the agent", nil
+}
+
+// validKey accepts only the characters an API key is made of, so it is safe in a shell profile.
+func validKey(s string) bool {
+	for _, r := range s {
+		if !(r == '_' || r == '-' || r == '.' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+
+	return s != ""
 }

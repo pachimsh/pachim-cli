@@ -37,5 +37,6 @@ func registerCommands() {
 		upCmd,
 		sessionsCmd,
 		setupCmd,
+		agentCmd,
 	)
 }
