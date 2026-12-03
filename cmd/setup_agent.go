@@ -605,8 +605,12 @@ func saveKey(spec mcpSpec) (string, error) {
 		return "", nil
 	}
 
-	if !validKey(key) {
-		return "", failf(ExitUsage, "The API key has characters that are not valid in a key; copy it again.")
+	if bad, pos := invalidKeyChar(key); bad != 0 {
+		return "", failf(ExitUsage, "The API key (%d characters, %s) has an invalid character %q at position %d; copy it again without spaces or quotes.", len(key), previewKey(key), bad, pos)
+	}
+
+	if !jsonFlag {
+		fmt.Printf("Got a key of %d characters: %s\n", len(key), previewKey(key))
 	}
 
 	if setupDryRunFlag {
@@ -658,12 +662,22 @@ func persistEnvVar(name, value string) (string, error) {
 }
 
 // validKey accepts only the characters an API key is made of, so it is safe in a shell profile.
-func validKey(s string) bool {
-	for _, r := range s {
+func invalidKeyChar(s string) (rune, int) {
+	for i, r := range []rune(s) {
 		if !(strings.ContainsRune("_-.|:+/=~", r) || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
-			return false
+			return r, i + 1
 		}
 	}
 
-	return s != ""
+	return 0, 0
+}
+
+// previewKey shows only the edges of a key so a wrong paste is visible without exposing the secret.
+func previewKey(s string) string {
+	r := []rune(s)
+	if len(r) <= 12 {
+		return string(r[:1]) + "..."
+	}
+
+	return string(r[:4]) + "..." + string(r[len(r)-4:])
 }
