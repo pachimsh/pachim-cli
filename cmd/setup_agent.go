@@ -660,7 +660,7 @@ func persistEnvVar(name, value string) (string, error) {
 // validKey accepts only the characters an API key is made of, so it is safe in a shell profile.
 func validKey(s string) bool {
 	for _, r := range s {
-		if !(r == '_' || r == '-' || r == '.' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+		if !(strings.ContainsRune("_-.|:+/=~", r) || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
 			return false
 		}
 	}
